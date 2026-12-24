@@ -4,7 +4,6 @@
 import { checkPlaybackTrack, filterPlaylistItems } from './filter.js';
 import {
   AuthError,
-  TransientAuthError,
   clearSession,
   handleCallback,
   loadSession,
@@ -481,10 +480,6 @@ function clearAutoplayNotice() {
   els.notices.querySelector('[data-testid="autoplay-blocked-notice"]')?.remove();
 }
 
-function clearPlayerErrorNotice() {
-  els.notices.querySelector('[data-testid="player-error"]')?.remove();
-}
-
 function showAutoplayRetryNotice() {
   autoplayBlocked = true;
   showNotice(AUTOPLAY_RETRY_HINT, 'warn', 'autoplay-blocked-notice');
@@ -649,12 +644,7 @@ async function playPayload(payload, queue = null) {
 
 async function restoreAndRunTransport(
   kind,
-  {
-    wasAutoplayBlocked = false,
-    forceReconnect = false,
-    preferStartPlayback = false,
-    forceTokenRefresh = false,
-  } = {},
+  { wasAutoplayBlocked = false, forceReconnect = false, preferStartPlayback = false } = {},
 ) {
   if (!playerCtrl || !recovery) return;
   try {
@@ -663,7 +653,6 @@ async function restoreAndRunTransport(
         activate: true,
         transfer: true,
         reason: 'recovery',
-        forceTokenRefresh,
       });
     } else {
       await recovery.ensureDevice({ activate: true, transfer: false });
@@ -783,24 +772,11 @@ function handleTogglePlay() {
   autoplayBlocked = false;
   pendingRecoveryPlay = null;
   clearAutoplayNotice();
-  clearPlayerErrorNotice();
 
   if (!playerCtrl || !recovery) return;
 
   if (playerCtrl.hasLiveState() && !playerCtrl.isReconnecting()) {
     const liveState = playerCtrl.getLastState();
-    if (liveState?.paused && playerCtrl.isTokenStale?.()) {
-      // Token expired or rotated while paused in foreground: activate synchronously and rebuild
-      // with a fresh token before resuming track/position/context.
-      playerCtrl.activateElement();
-      restoreAndRunTransport('togglePlay', {
-        wasAutoplayBlocked,
-        forceReconnect: true,
-        preferStartPlayback: true,
-        forceTokenRefresh: true,
-      });
-      return;
-    }
     if (
       !wasAutoplayBlocked &&
       liveState?.paused &&
@@ -1920,8 +1896,6 @@ async function enterSignedInApp() {
         autoplayBlocked = false;
         pendingRecoveryPlay = null;
         clearAutoplayNotice();
-        clearPlayerErrorNotice();
-        recovery?.noteHealthyPlayback();
       }
       if (!state.blocked) {
         activeContextQueue = syncContextQueue(activeContextQueue, state);
@@ -1989,16 +1963,6 @@ async function enterSignedInApp() {
       clearLastPlayback();
       showNotice(reason, 'error', 'video-blocked-notice');
     },
-    onAuthFailure: (err) => {
-      handleError(err);
-    },
-    onRecoverableError: (info) => {
-      persistLastPlayback({ force: true });
-      playbackClock.paused = true;
-      stopProgressTimer();
-      setPlayPause(true);
-      recovery?.recoverFromPlayerError(info);
-    },
     onError: (message) => {
       setDeviceStatus(message, true);
       showNotice(message, 'error', 'player-error');
@@ -2010,36 +1974,6 @@ async function enterSignedInApp() {
     getDevices: () => getDevices(config),
     transferPlayback: (deviceId, opts) => transferPlayback(config, deviceId, opts),
     onStatusChange: setDeviceStatus,
-    onRecovered: () => {
-      clearPlayerErrorNotice();
-    },
-    onRecoveryFailed: ({ error, formatted, message, exhausted }) => {
-      if (error instanceof AuthError) {
-        handleError(error);
-        return;
-      }
-      if (error instanceof TransientAuthError) {
-        setDeviceStatus('Player offline', true);
-        showNotice(error.message, 'error', 'player-error');
-        return;
-      }
-      const detail = error?.message || formatted || message || 'playback_error';
-      if (exhausted) {
-        setDeviceStatus('Player error', true);
-        showNotice(
-          `Playback could not be restored after repeated errors (${detail}). Tap Play to retry or reload the app.`,
-          'error',
-          'player-error',
-        );
-        return;
-      }
-      setDeviceStatus(detail, true);
-      showNotice(
-        `Could not reconnect playback (${detail}). Tap Play to try again.`,
-        'error',
-        'player-error',
-      );
-    },
   });
 
   try {
