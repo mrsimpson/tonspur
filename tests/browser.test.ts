@@ -127,7 +127,7 @@ async function launchBrowser(): Promise<{
           ...attempt.opts,
           ...variant.extra,
           env: chromeEnv,
-          timeout: 5000,
+          timeout: 15000,
         };
         candidate = await chromium.launch(opts);
         // Probe that a renderer page can start and stay alive (inside Landlock/seccomp sandboxes,
@@ -193,12 +193,15 @@ beforeAll(async () => {
   browser = launched.browser;
   chromeHomeDir = launched.chromeHome;
   skipReason = launched.reason;
+  // In CI a missing browser is a failure: skipped tests must not publish a release.
+  if (!browser && process.env.CI) throw new Error(skipReason);
   if (!browser) {
     console.warn(`[tonspur browser tests] Skipping browser tests: ${skipReason}`);
   } else {
     console.info(`[tonspur browser tests] Using browser: ${launched.label}`);
   }
-}, 20_000);
+// A cold browser start on a CI runner can take more than 20 s (the hook timed out there).
+}, 120_000);
 
 beforeEach(() => {
   fake.reset();
