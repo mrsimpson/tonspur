@@ -1,10 +1,10 @@
 # tonspur
 
-> Part of [homelab-apps](../../README.md) — an audio-only browser player for Spotify music.
+An audio-only browser player for Spotify music.
 
 Tonspur lets a person sign in directly in the browser with their own Spotify Premium account (Authorization Code with PKCE; no oauth2-proxy and no other login), browse/search music via the Spotify Web API, and play audio via Spotify's official Web Playback SDK. It is **not** a network or media proxy and never renders video.
 
-- **No custom container image**: plain HTML, CSS, and ES-module JavaScript in `web/` (no bundler, no runtime npm dependencies) are packaged with runtime `config.json` into a Kubernetes `ConfigMap` (well under 1 MiB) and served by a pinned `nginxinc/nginx-unprivileged` image on port `8080`.
+- **A small container image**: plain HTML, CSS and ES-module JavaScript in `web/` (no bundler, no runtime npm dependencies), served by a pinned `nginxinc/nginx-unprivileged` image on port `8080`.
 - **Fail-closed video exclusion**:
   - Zero `<video>` tags and zero embed `<iframe>` elements (CSP allows `frame-src https://sdk.scdn.co` solely for the Web Playback SDK's hidden `0×0` audio container iframe).
   - Search and library UI surface music only (tracks, albums, playlists); any podcast episodes appearing inside playlists are filtered fail-closed so only shows whose `media_type` is strictly `"audio"` pass (`"mixed"`, `"video"`, and unknown shows are hidden).
@@ -12,11 +12,33 @@ Tonspur lets a person sign in directly in the browser with their own Spotify Pre
 - **Security**: Pod Security `restricted` (`runAsNonRoot`, UID/GID `101`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `readOnlyRootFilesystem: true` with `emptyDir` mounts for `/tmp` and `/var/cache/nginx`, `enableServiceLinks: false`), `AuthType.NONE` (Spotify PKCE is the only login).
 - **Browser session persistence (PWA)**: The Spotify PKCE session (access + refresh token) and temporary OAuth `state`/`code_verifier` are stored in `localStorage` so an iOS Home-Screen PWA survives background termination and OAuth redirect roundtrips (legacy `sessionStorage` sessions are migrated automatically). The session is only cleared on explicit **Sign out** or a genuine OAuth `invalid_grant`; transient refresh failures (offline/network errors, `429`, `5xx`) keep the session and retry automatically (including on `visibilitychange`, `pageshow`, and `online`). Storing the refresh token in `localStorage` is an intentional trade-off so users stay signed in across PWA restarts: the token persists in the browser until Sign out or Spotify revocation/expiry, which is mitigated by keeping the strict CSP unchanged (`script-src 'self' https://sdk.scdn.co` with no `'unsafe-inline'`, tight `connect-src`, no third-party frontend bundles, no `innerHTML`).
 
+## Development and release
+
+```bash
+npm ci
+npm test                       # browser tests are skipped if no Chromium or Chrome is found
+docker build -t tonspur:test . && scripts/smoke-test.sh tonspur:test
+```
+
+A merge to `main` runs the tests and publishes `ghcr.io/mrsimpson/tonspur:1.0.<run number>`.
+[homelab-apps](https://github.com/digitaleraluhut/homelab-apps/tree/main/apps/tonspur) pins that
+version; Renovate raises it and merges the change, which deploys it.
+
+### What the image expects
+
+| | |
+|---|---|
+| Port | `8080`, health check `GET /healthz` |
+| User | UID/GID `101`; runs with a read-only root file system and a writable `/tmp` |
+| Configuration | `/etc/tonspur/config.json`, served as `/config.json`: `clientId`, `redirectUri`, `accountsBase` (`https://accounts.spotify.com`), `apiBase` (`https://api.spotify.com/v1`), `sdkUrl` (`https://sdk.scdn.co/spotify-player.js`) |
+
+The Content-Security-Policy in `nginx.conf` allows these Spotify hosts only.
+
 ## Upstream facts
 
 | Question | Answer | Source |
 |---|---|---|
-| Base web server image | `docker.io/nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` (multi-arch index; UID/GID `101`, port `8080`, same pinned image as `apps/wiki`) | <https://github.com/nginx/docker-nginx-unprivileged> |
+| Base web server image | `docker.io/nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e` (multi-arch index; UID/GID `101`, port `8080`) | <https://github.com/nginx/docker-nginx-unprivileged> |
 | Web Playback SDK requirements | Requires an active Spotify Premium subscription (mobile-only Premium plans excluded); loads `https://sdk.scdn.co/spotify-player.js`; supported on Chrome, Firefox, Safari, and Edge across desktop and mobile (iOS requires a user gesture to start playback); relies on browser EME/Widevine DRM | <https://developer.spotify.com/documentation/web-playback-sdk> |
 | Web Playback SDK iframe & parent-page CSP | Inspecting `https://sdk.scdn.co/spotify-player.js` (25,561 bytes, fetched 2026-12-21): `setupPlayerEnv` creates a hidden `0×0` `<iframe>` (`alt="Audio Playback Container"`, `allow="encrypted-media; autoplay"`) pointing to `https://sdk.scdn.co/embedded/index.html` and communicates via `postMessage`. It makes no `fetch`, `XMLHttpRequest`, or `WebSocket` calls in the parent document (all streaming/EME/dealer traffic runs inside that cross-origin iframe). Parent CSP therefore needs `script-src 'self' https://sdk.scdn.co`, `frame-src https://sdk.scdn.co`, `connect-src 'self' https://accounts.spotify.com https://api.spotify.com`, and `media-src 'none'` | <https://sdk.scdn.co/spotify-player.js> (`setupPlayerEnv`: `var r="https://sdk.scdn.co/embedded/index.html" ... e.document.createElement("iframe"); return r.src=t ... r.allow="encrypted-media; autoplay"`) |
 | Web Playback SDK player object & `media_type` | `Spotify.Player` emits `ready` (`{ device_id }`) and `player_state_changed` (`WebPlaybackState`). `track_window.current_track` (`WebPlaybackTrack`) exposes `type` (`"track" \| "episode" \| "ad"`) and `media_type` (`"audio" \| "video"`) | <https://developer.spotify.com/documentation/web-playback-sdk/reference> |
@@ -44,7 +66,7 @@ Tonspur lets a person sign in directly in the browser with their own Spotify Pre
   (`sdk.scdn.co/embedded/index.js`) uses FairPlay in Safari (`fairplay-license`), PlayReady in Edge on
   Windows and Widevine in Firefox and Chrome; only the Widevine license is refused here.
 
-## Owner setup
+## Spotify setup
 
 ### 1. Create the Spotify app
 
@@ -55,26 +77,3 @@ Tonspur lets a person sign in directly in the browser with their own Spotify Pre
    - **APIs used**: select **Web API** and **Web Playback SDK**.
 3. Open **Settings → Basic Information** and copy the **Client ID** (PKCE uses no Client Secret).
 4. Open **Settings → User Management** and allowlist up to **5 Spotify Premium users** (name + Spotify account email).
-
-### 2. Initialize and configure the Pulumi stack
-
-```bash
-cd apps/tonspur
-pulumi stack init mrsimpson/tonspur/dev
-pulumi config set tonspur:homelabStack mrsimpson/homelab/dev
-pulumi config set tonspur:spotifyClientId <CLIENT_ID>
-```
-
-Commit `Pulumi.dev.yaml` (no secrets are stored). On merge to `main`, `deploy-apps.yml` deploys Tonspur to `https://tonspur.<domain>`.
-
-## Configuration
-
-| Key | Required | Default | Meaning |
-|---|---|---|---|
-| `tonspur:homelabStack` | yes | — | StackReference of the base homelab stack |
-| `tonspur:spotifyClientId` | yes | — | Public Spotify OAuth Client ID (PKCE; not a secret) |
-| `tonspur:domainPrefix` | no | `tonspur` | Subdomain (`<domainPrefix>.<domain>`) |
-| `tonspur:nginxImage` | no | pinned `1.31.7-alpine@sha256:...` | Pinned `nginx-unprivileged` image (`tag@sha256:...`) |
-| `tonspur:accountsBase` | no | `https://accounts.spotify.com` | Spotify Accounts base URL (overridden in tests) |
-| `tonspur:apiBase` | no | `https://api.spotify.com/v1` | Spotify Web API base URL (overridden in tests) |
-| `tonspur:sdkUrl` | no | `https://sdk.scdn.co/spotify-player.js` | Web Playback SDK script URL (overridden in tests) |

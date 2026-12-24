@@ -1,0 +1,4 @@
+*
+!web
+!scripts/version-web.mjs
+!nginx.conf

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startFakeSpotify, type FakeSpotifyServer } from './fake-spotify';
 import { startStaticWebServer, type StaticWebServer } from './static-server';
 
-// Black-box browser contract tests using playwright-core against apps/tonspur/web
+// Black-box browser contract tests using playwright-core against web/
 // and the local fake Spotify server. Skipped cleanly with a message only when no
 // browser binary is available.
 

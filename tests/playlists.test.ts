@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Unit tests for playlist Web API calls (with mocked fetch) and playlist helpers.
-// Imported directly from apps/tonspur/web ES modules.
+// Imported directly from web/ ES modules.
 // @ts-expect-error Plain browser ES modules without .d.ts declarations
 import { SCOPES } from '../web/pkce.js';
 // @ts-expect-error Plain browser ES modules without .d.ts declarations
